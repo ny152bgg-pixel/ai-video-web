@@ -20,7 +20,7 @@ if st.button("영상 제작 시작"):
     else:
         with st.spinner("AI가 영상을 굽고 있습니다... (약 1~2분 소요)"):
             try:
-                client = OpenAI(api_key=openai_key)
+                client = OpenAI(api_key=openai_key.strip()) # 공백 제거
                 
                 # 1. 대본 생성
                 prompt = f"주제 '{topic}'로 2장면의 짧은 유튜브 쇼츠 대본을 써줘. 각 장면은 '대사: ... / 프롬프트: ...' 형식으로 쓰고 장면 사이에 '##'를 넣어줘."
@@ -43,26 +43,28 @@ if st.button("영상 제작 시작"):
                     img_path = f"img_{i}.jpg"
                     with open(img_path, "wb") as f: f.write(img_data)
 
-                    # 3. 음성 생성 (ElevenLabs)
+                    # 3. 음성 생성 (ElevenLabs) - 에러 방어 로직 추가
                     v_url = "https://api.elevenlabs.io/v1/text-to-speech/pNInz6obpgDQGcFmaJgB"
-                    v_res = requests.post(v_url, json={"text": line}, headers={"xi-api-key": eleven_key})
+                    headers = {"xi-api-key": eleven_key.strip()}
+                    v_res = requests.post(v_url, json={"text": line, "model_id": "eleven_multilingual_v2"}, headers=headers)
                     
-                    if v_res.status_code != 200:
-                        st.error(f"음성 생성 실패: {v_res.text}")
-                        continue
-                        
                     audio_path = f"audio_{i}.mp3"
-                    with open(audio_path, "wb") as f: f.write(v_res.content)
+                    if v_res.status_code == 200:
+                        with open(audio_path, "wb") as f: f.write(v_res.content)
+                        # 파일이 정상적인지 크기 확인 (최소 1KB 이상)
+                        if os.path.getsize(audio_path) > 100:
+                            try:
+                                audio_clip = AudioFileClip(audio_path)
+                                img_clip = ImageClip(img_path).set_duration(audio_clip.duration).set_audio(audio_clip)
+                                video_clips.append(img_clip)
+                            except:
+                                st.warning(f"{i+1}번 음성 파일 분석 실패. 이미지만 사용합니다.")
+                        else:
+                             st.warning(f"{i+1}번 음성이 비어있습니다.")
+                    else:
+                        st.error(f"ElevenLabs 에러: {v_res.text}")
 
-                    # 4. 파일 정상 여부 확인 후 합치기
-                    try:
-                        audio_clip = AudioFileClip(audio_path)
-                        img_clip = ImageClip(img_path).set_duration(audio_clip.duration).set_audio(audio_clip)
-                        video_clips.append(img_clip)
-                    except Exception as e:
-                        st.warning(f"{i+1}번 장면 합성 건너뜀: {e}")
-
-                # 5. 최종 결과물 제작
+                # 4. 최종 결과물 제작
                 if video_clips:
                     final_video = concatenate_videoclips(video_clips, method="compose")
                     final_video.write_videofile("final_out.mp4", fps=24, codec="libx264")
@@ -71,7 +73,7 @@ if st.button("영상 제작 시작"):
                     with open("final_out.mp4", "rb") as f:
                         st.download_button("영상 다운로드", f, "video.mp4")
                 else:
-                    st.error("영상을 합칠 소스가 부족합니다. 다시 시도해주세요.")
+                    st.error("영상을 합칠 소스가 부족합니다. API 키의 잔액이나 설정을 확인해주세요.")
 
             except Exception as e:
                 st.error(f"치명적 오류 발생: {e}")
