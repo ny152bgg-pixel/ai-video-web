@@ -12,66 +12,66 @@ st.sidebar.header("설정")
 openai_key = st.sidebar.text_input("OpenAI API Key", type="password")
 eleven_key = st.sidebar.text_input("ElevenLabs API Key", type="password")
 
-topic = st.text_input("만들고 싶은 영상의 주제를 입력하세요", "블랙홀의 비밀")
+topic = st.text_input("만들고 싶은 영상의 주제를 입력하세요", "우주의 신비")
 
 if st.button("영상 제작 시작"):
     if not openai_key or not eleven_key:
-        st.error("API 키를 사이드바에 먼저 입력해주세요!")
+        st.error("사이드바에 API 키를 먼저 입력해주세요!")
     else:
-        with st.spinner("AI가 대본과 영상을 생성 중입니다..."):
+        with st.spinner("AI가 영상을 굽고 있습니다... (약 1~2분 소요)"):
             try:
                 client = OpenAI(api_key=openai_key)
                 
-                # 1. 대본 생성 (장면 구분을 더 명확하게 요청)
-                prompt = f"주제 '{topic}'로 유튜브 쇼츠용 2장면 대본을 써줘. 각 장면은 반드시 '대사: ... / 프롬프트: ...' 형식을 지켜주고, 장면 사이에는 '##'를 넣어줘."
-                res = client.chat.completions.create(
-                    model="gpt-4o",
-                    messages=[{"role": "user", "content": prompt}]
-                )
+                # 1. 대본 생성
+                prompt = f"주제 '{topic}'로 2장면의 짧은 유튜브 쇼츠 대본을 써줘. 각 장면은 '대사: ... / 프롬프트: ...' 형식으로 쓰고 장면 사이에 '##'를 넣어줘."
+                res = client.chat.completions.create(model="gpt-4o", messages=[{"role": "user", "content": prompt}])
                 raw_script = res.choices[0].message.content
-                # 빈 칸 제거 및 정확한 분리
-                scenes = [s.strip() for s in raw_script.split("##") if len(s.strip()) > 10]
-                
-                clips = []
+                scenes = [s.strip() for s in raw_script.split("##") if "/" in s]
+
+                video_clips = []
                 for i, scene in enumerate(scenes):
-                    st.write(f"🎨 {i+1}번 장면 생성 중...")
+                    st.write(f"🎞️ {i+1}번 장면 작업 중...")
                     
-                    # 대사와 프롬프트 추출
+                    # 정보 추출
                     parts = scene.split("/")
                     line = parts[0].replace("대사:", "").strip()
-                    img_prompt = parts[1].replace("프롬프트:", "").strip() if len(parts) > 1 else line
+                    img_p = parts[1].replace("프롬프트:", "").strip()
 
-                    # 2. 이미지 생성
-                    img_res = client.images.generate(
-                        model="dall-e-3",
-                        prompt=f"Cinematic realistic style, {img_prompt}",
-                        n=1, size="1024x1024"
-                    )
+                    # 2. 이미지 생성 (DALL-E 3)
+                    img_res = client.images.generate(model="dall-e-3", prompt=img_p, n=1, size="1024x1024")
+                    img_data = requests.get(img_res.data[0].url).content
                     img_path = f"img_{i}.jpg"
-                    with open(img_path, "wb") as f:
-                        f.write(requests.get(img_res.data[0].url).content)
-                    
+                    with open(img_path, "wb") as f: f.write(img_data)
+
                     # 3. 음성 생성 (ElevenLabs)
                     v_url = "https://api.elevenlabs.io/v1/text-to-speech/pNInz6obpgDQGcFmaJgB"
-                    headers = {"xi-api-key": eleven_key, "Content-Type": "application/json"}
-                    v_res = requests.post(v_url, json={"text": line, "model_id": "eleven_multilingual_v2"}, headers=headers)
+                    v_res = requests.post(v_url, json={"text": line}, headers={"xi-api-key": eleven_key})
+                    
+                    if v_res.status_code != 200:
+                        st.error(f"음성 생성 실패: {v_res.text}")
+                        continue
+                        
                     audio_path = f"audio_{i}.mp3"
-                    with open(audio_path, "wb") as f:
-                        f.write(v_res.content)
-                    
-                    # 4. 클립 합치기
-                    audio = AudioFileClip(audio_path)
-                    clip = ImageClip(img_path).set_duration(audio.duration).set_audio(audio)
-                    clips.append(clip)
-                
-                # 5. 최종 렌더링
-                final = concatenate_videoclips(clips, method="compose")
-                final.write_videofile("result.mp4", fps=24, codec="libx264")
-                
-                st.success("✅ 제작 완료!")
-                st.video("result.mp4")
-                with open("result.mp4", "rb") as file:
-                    st.download_button("내 폰/PC로 다운로드", file, "my_video.mp4")
-                    
+                    with open(audio_path, "wb") as f: f.write(v_res.content)
+
+                    # 4. 파일 정상 여부 확인 후 합치기
+                    try:
+                        audio_clip = AudioFileClip(audio_path)
+                        img_clip = ImageClip(img_path).set_duration(audio_clip.duration).set_audio(audio_clip)
+                        video_clips.append(img_clip)
+                    except Exception as e:
+                        st.warning(f"{i+1}번 장면 합성 건너뜀: {e}")
+
+                # 5. 최종 결과물 제작
+                if video_clips:
+                    final_video = concatenate_videoclips(video_clips, method="compose")
+                    final_video.write_videofile("final_out.mp4", fps=24, codec="libx264")
+                    st.success("🎉 영상 제작 완료!")
+                    st.video("final_out.mp4")
+                    with open("final_out.mp4", "rb") as f:
+                        st.download_button("영상 다운로드", f, "video.mp4")
+                else:
+                    st.error("영상을 합칠 소스가 부족합니다. 다시 시도해주세요.")
+
             except Exception as e:
-                st.error(f"오류 발생: {e}")
+                st.error(f"치명적 오류 발생: {e}")
